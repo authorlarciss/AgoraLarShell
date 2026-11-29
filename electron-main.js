@@ -121,7 +121,12 @@ app.whenReady().then(async () => {
   ipcMain.handle('agoralar:projects', () => projects());
   ipcMain.handle('agoralar:add-project', () => addProject(window));
   try {
-    const baseUrl = await boot();
+    let baseUrl = await boot();
+    // Если в реестре есть проекты — сразу открываем последний: иначе UI
+    // запустится в пустом хранилище и «объектов не найдено» (ADR-0029).
+    const known = await projects().catch(() => []);
+    const last = known.find((item) => item.exists);
+    if (last) baseUrl = await boot(last.id);
     window = new BrowserWindow({
       width: 1200,
       height: 800,
