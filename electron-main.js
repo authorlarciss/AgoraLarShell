@@ -3,7 +3,7 @@
 // Electron-оболочка AgoraLar: окно, диалоги папок и запуск middleware.
 // Бизнес-логики здесь нет: проект добавляется в реестр через HTTP API.
 
-const { app, BrowserWindow, dialog, ipcMain, Menu } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, session } = require('electron');
 const path = require('node:path');
 
 const { startMiddleware } = require('./lib/middleware');
@@ -37,6 +37,17 @@ async function boot(projectId = null) {
     uiDir: uiDirectory(),
   });
   cookie = await client.pair(runtime.baseUrl, runtime.token);
+  // Окно ходит своим сетевым стеком: cookie из Node-fetch нужно положить в
+  // сессию Electron, иначе UI получит 401 на каждом запросе (ADR-0028).
+  const value = cookie.split('=', 2)[1];
+  await session.defaultSession.cookies.set({
+    url: runtime.baseUrl,
+    name: 'agoralar_session',
+    value,
+    path: '/',
+    httpOnly: true,
+    sameSite: 'strict',
+  });
   return runtime.baseUrl;
 }
 
