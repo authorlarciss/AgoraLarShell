@@ -20,9 +20,9 @@ Electron-оболочка [AgoraLar](https://github.com/authorlarciss/AgoraLar):
 
 ```bash
 npm install            # Electron (для запуска окна)
-AGORALAR_BIN=$(command -v agoralar) \
-AGORALAR_UI_DIR=$(agoralar-ui path) \
-npm start
+AGORALAR_BIN=$(command -v agoralar) npm start
+# UI не передаём: middleware сам находит установленный agoralar-ui
+# (entry point agoralar.ui). AGORALAR_UI_DIR нужен только для локальной сборки UI.
 npm run check          # синтаксис + node --test на фейковом middleware
 ```
 

@@ -20,6 +20,8 @@ function middlewareCommand() {
 }
 
 function uiDirectory() {
+  // Пусто — middleware найдёт установленный agoralar-ui сам (ADR-0025).
+  // Переменная нужна только для локальной сборки UI или отладки.
   const configured = process.env.AGORALAR_UI_DIR;
   return configured ? path.resolve(configured) : null;
 }
