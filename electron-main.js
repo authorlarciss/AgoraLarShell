@@ -26,15 +26,24 @@ function uiDirectory() {
   return configured ? path.resolve(configured) : null;
 }
 
-async function boot() {
+async function boot(projectId = null) {
   const { command, args } = middlewareCommand();
+  const fullArgs = [...args];
+  if (projectId) fullArgs.push('--project', projectId);
+  if (runtime) await runtime.stop();
   runtime = await startMiddleware({
     command,
-    args,
+    args: fullArgs,
     uiDir: uiDirectory(),
   });
   cookie = await client.pair(runtime.baseUrl, runtime.token);
   return runtime.baseUrl;
+}
+
+async function openProject(projectId) {
+  const url = await boot(projectId);
+  if (window) await window.loadURL(url);
+  await refreshMenu();
 }
 
 async function projects() {
@@ -50,7 +59,7 @@ async function addProject(ownerWindow) {
   if (picked.canceled || picked.filePaths.length === 0) return null;
   const record = await client.addProject(runtime.baseUrl, cookie, picked.filePaths[0]);
   await client.touchProject(runtime.baseUrl, cookie, record.id);
-  await refreshMenu();
+  await openProject(record.id);
   return record;
 }
 
@@ -70,7 +79,7 @@ function buildMenu() {
           click: () => {
             client
               .touchProject(runtime.baseUrl, cookie, item.id)
-              .then(() => window.loadURL(runtime.baseUrl))
+              .then(() => openProject(item.id))
               .catch(showError);
           },
         })),
