@@ -1,0 +1,36 @@
+# AgoraLar Shell
+
+Electron-оболочка [AgoraLar](https://github.com/authorlarciss/AgoraLar):
+окно, переключатель проектов и запуск middleware. Пользовательский вход —
+`agoralar`; middleware остаётся отдельным пакетом (ADR-0027).
+
+## Что делает shell
+
+- запускает `agoralar serve --ready-json --port 0 --token … --session-auth
+  --ui <agoralar-ui>`, читает порт из JSON-строки и ждёт `/health`;
+- обменивает токен на HttpOnly cookie через `POST /api/v1/pair` и дальше
+  работает по cookie (ADR-0028);
+- открывает окно с UI, добавляет проекты через диалог папки и реестр
+  `/api/v1/projects` (ADR-0029), помечает открытие (`touch`).
+
+В папке проекта ничего не создаётся: данные живут в
+`~/.local/share/agoralar/projects/<id>/`.
+
+## Разработка
+
+```bash
+npm install            # Electron (для запуска окна)
+AGORALAR_BIN=$(command -v agoralar) \
+AGORALAR_UI_DIR=$(agoralar-ui path) \
+npm start
+npm run check          # синтаксис + node --test на фейковом middleware
+```
+
+`AGORALAR_BIN` и `AGORALAR_UI_DIR` — пути для разработки; в дистрибутиве
+бинарь и UI лежат внутри пакета.
+
+## Статус
+
+MVP 0.1.0: окно, запуск middleware, pairing, список проектов через меню,
+диалог добавления папки. Дальше: переключение проекта с перезапуском
+middleware, упаковка PKGBUILD/AppImage (ADR-0031).

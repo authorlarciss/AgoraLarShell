@@ -1,0 +1,17 @@
+{
+  "name": "agoralar-app",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AgoraLar Shell: Electron-окно поверх middleware agoralar",
+  "main": "electron-main.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test tests/*.test.js",
+    "check": "node --check electron-main.js && node --check lib/middleware.js && node --check lib/client.js && node --test tests/*.test.js"
+  },
+  "devDependencies": {
+    "electron": "^33.0.0"
+  },
+  "license": "MIT"
+}

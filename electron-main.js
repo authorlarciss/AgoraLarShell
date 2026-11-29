@@ -1,0 +1,125 @@
+'use strict';
+
+// Electron-оболочка AgoraLar: окно, диалоги папок и запуск middleware.
+// Бизнес-логики здесь нет: проект добавляется в реестр через HTTP API.
+
+const { app, BrowserWindow, dialog, ipcMain, Menu } = require('electron');
+const path = require('node:path');
+
+const { startMiddleware } = require('./lib/middleware');
+const client = require('./lib/client');
+
+let runtime = null;
+let window = null;
+let cookie = null;
+
+function middlewareCommand() {
+  const bundled = process.env.AGORALAR_BIN;
+  const command = bundled || 'agoralar';
+  return { command, args: ['serve', '--ready-json'] };
+}
+
+function uiDirectory() {
+  const configured = process.env.AGORALAR_UI_DIR;
+  return configured ? path.resolve(configured) : null;
+}
+
+async function boot() {
+  const { command, args } = middlewareCommand();
+  runtime = await startMiddleware({
+    command,
+    args,
+    uiDir: uiDirectory(),
+  });
+  cookie = await client.pair(runtime.baseUrl, runtime.token);
+  return runtime.baseUrl;
+}
+
+async function projects() {
+  const data = await client.listProjects(runtime.baseUrl, cookie);
+  return data.projects;
+}
+
+async function addProject(ownerWindow) {
+  const picked = await dialog.showOpenDialog(ownerWindow, {
+    title: 'Добавить проект',
+    properties: ['openDirectory', 'createDirectory'],
+  });
+  if (picked.canceled || picked.filePaths.length === 0) return null;
+  const record = await client.addProject(runtime.baseUrl, cookie, picked.filePaths[0]);
+  await client.touchProject(runtime.baseUrl, cookie, record.id);
+  await refreshMenu();
+  return record;
+}
+
+function buildMenu() {
+  const template = [
+    {
+      label: 'Проекты',
+      submenu: [
+        {
+          label: 'Добавить папку…',
+          click: () => addProject(window).catch(showError),
+        },
+        { type: 'separator' },
+        ...(globalThis.__projects || []).map((item) => ({
+          label: `${item.name} — ${item.path}`,
+          enabled: item.exists,
+          click: () => {
+            client
+              .touchProject(runtime.baseUrl, cookie, item.id)
+              .then(() => window.loadURL(runtime.baseUrl))
+              .catch(showError);
+          },
+        })),
+        { type: 'separator' },
+        { role: 'quit', label: 'Выход' },
+      ],
+    },
+    { role: 'viewMenu', label: 'Вид' },
+    { role: 'help', label: 'Помощь' },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+async function refreshMenu() {
+  try {
+    globalThis.__projects = await projects();
+  } catch {
+    globalThis.__projects = [];
+  }
+  buildMenu();
+}
+
+function showError(error) {
+  if (window) dialog.showErrorBox('AgoraLar', String(error && error.message ? error.message : error));
+}
+
+app.whenReady().then(async () => {
+  ipcMain.handle('agoralar:projects', () => projects());
+  ipcMain.handle('agoralar:add-project', () => addProject(window));
+  try {
+    const baseUrl = await boot();
+    window = new BrowserWindow({
+      width: 1200,
+      height: 800,
+      title: 'AgoraLar',
+      webPreferences: { contextIsolation: true, nodeIntegration: false },
+    });
+    window.webContents.on('did-fail-load', (_event, code, description) => {
+      showError(new Error(`UI не загрузился: ${description} (${code})`));
+    });
+    await window.loadURL(baseUrl);
+    await refreshMenu();
+  } catch (error) {
+    showError(error);
+    app.quit();
+  }
+});
+
+app.on('window-all-closed', () => {
+  if (runtime) runtime.stop();
+  app.quit();
+});
+
+module.exports = { boot, middlewareCommand, uiDirectory };
