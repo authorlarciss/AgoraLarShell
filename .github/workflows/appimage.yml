@@ -1,0 +1,47 @@
+name: AppImage
+
+# Сборка приложения (Electron + middleware) на теге: middleware берём из
+# последнего релиза продукта, а не из PyPI — он уже прошёл самопроверку.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  appimage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Resolve middleware version
+        id: mw
+        run: |
+          set -euo pipefail
+          version="$(curl -fsSL -H 'Accept: application/vnd.github+json' \
+            https://api.github.com/repos/authorlarciss/AgoraLar/releases/latest \
+            | node -e 'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>console.log(JSON.parse(s).tag_name.replace(/^v/,"")))')"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "middleware $version"
+      - name: Fetch middleware bundle
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "agoralar-${{ steps.mw.outputs.version }}-linux.tar.zst" \
+            "https://github.com/authorlarciss/AgoraLar/releases/download/v${{ steps.mw.outputs.version }}/agoralar-${{ steps.mw.outputs.version }}-linux.tar.zst"
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Build AppImage
+        run: |
+          set -euo pipefail
+          scripts/build_appimage.sh "agoralar-${{ steps.mw.outputs.version }}-linux.tar.zst"
+          cd dist && sha256sum agoralar-app-*-x86_64.AppImage > appimage.sha256
+      - name: Attach to release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/agoralar-app-*-x86_64.AppImage
+            dist/appimage.sha256

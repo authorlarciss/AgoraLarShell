@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=AgoraLar
+Comment=Среда работы с архивом по осям
+Exec=agoralar-app
+Icon=agoralar
+Terminal=false
+Categories=Utility;FileTools;

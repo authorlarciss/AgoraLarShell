@@ -29,8 +29,40 @@ npm run check          # синтаксис + node --test на фейковом 
 `AGORALAR_BIN` и `AGORALAR_UI_DIR` — пути для разработки; в дистрибутиве
 бинарь и UI лежат внутри пакета.
 
+## 0.2.0: источники и импорт
+
+Меню оболочки повторяет модель продукта (ADR-0046):
+
+- **Источники → Добавить источник…** — системный диалог папки и выбор
+  шаблона осей (`obsidian-vault`, `video-archive`, `skill-tree`);
+- **Источники → <имя> → Сканировать** — `agoralar source scan` (индекс в
+  кэш, вывод в окне);
+- **Источники → <имя> → Импортировать в проект…** — предупреждение
+  «источник становится легаси» и только потом импорт;
+- **Проекты → Синхронизировать с источником (опасно)…** — сначала план
+  (dry run), затем отдельное подтверждение `--apply`.
+
+Скан и синхронизация вызывают CLI middleware (`lib/cli.js`): флаги и тексты
+живут в продукте, оболочка только оркестрирует запуск (ADR-0027).
+
+## Упаковка: AppImage с Electron (ADR-0031)
+
+```bash
+# middleware-архив берётся из релиза продукта (уже проверенный)
+curl -LO https://github.com/authorlarciss/AgoraLar/releases/download/v0.86.0/agoralar-0.86.0-linux.tar.zst
+npm install
+scripts/build_appimage.sh agoralar-0.86.0-linux.tar.zst
+# → dist/agoralar-app-0.2.0-x86_64.AppImage (~181 МБ: Chromium внутри)
+```
+
+Скрипт собирает AppDir (`usr/lib/agoralar-shell` + `usr/share/agoralar-X`),
+кладёт `AppRun` с `AGORALAR_BIN` на внутренний middleware и **сам себя
+проверяет** без дисплея: распаковка AppImage, `agoralar --help`,
+`electron --version`. Окно проверяется человеком: headless-раннер GUI не
+поднимает.
+
 ## Статус
 
-MVP 0.1.0: окно, запуск middleware, pairing, список проектов через меню,
-диалог добавления папки. Дальше: переключение проекта с перезапуском
-middleware, упаковка PKGBUILD/AppImage (ADR-0031).
+0.2.0: окно, запуск middleware, pairing по cookie, проекты, источники,
+импорт, синхронизация-опция, AppImage. Дальше: PKGBUILD `agoralar-app`
+(после AUR), CI-сборка AppImage на теге.

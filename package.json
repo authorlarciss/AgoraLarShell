@@ -1,6 +1,6 @@
 {
   "name": "agoralar-app",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "AgoraLar Shell: Electron-окно поверх middleware agoralar",
   "main": "electron-main.js",
