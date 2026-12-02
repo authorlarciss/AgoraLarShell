@@ -14,6 +14,26 @@ let runtime = null;
 let window = null;
 let cookie = null;
 let currentProjectId = null;
+// Пока открыт нативный диалог, меню не пересобираем: на Wayland/Plasma
+// setApplicationMenu во время модального окна оставляет окно без строки меню.
+let dialogOpen = false;
+
+async function withDialog(action) {
+  dialogOpen = true;
+  try {
+    return await action();
+  } finally {
+    dialogOpen = false;
+    restoreMenuBar();
+  }
+}
+
+function restoreMenuBar() {
+  if (!window) return;
+  // Меню должно оставаться видимым и после диалога, и после смены проекта.
+  window.setAutoHideMenuBar(false);
+  window.setMenuBarVisibility(true);
+}
 
 const TEMPLATES = ['obsidian-vault', 'video-archive', 'skill-tree', 'без шаблона'];
 
@@ -68,10 +88,10 @@ async function projects() {
 }
 
 async function addProject(ownerWindow) {
-  const picked = await dialog.showOpenDialog(ownerWindow, {
+  const picked = await withDialog(() => dialog.showOpenDialog(ownerWindow, {
     title: 'Добавить проект',
     properties: ['openDirectory', 'createDirectory'],
-  });
+  }));
   if (picked.canceled || picked.filePaths.length === 0) return null;
   const record = await client.addProject(runtime.baseUrl, cookie, picked.filePaths[0]);
   await client.touchProject(runtime.baseUrl, cookie, record.id);
@@ -89,23 +109,23 @@ function cli() {
 }
 
 async function chooseTemplate(ownerWindow) {
-  const picked = await dialog.showMessageBox(ownerWindow, {
+  const picked = await withDialog(() => dialog.showMessageBox(ownerWindow, {
     type: 'question',
     title: 'Шаблон осей источника',
     message: 'Какой шаблон применить к источнику?',
     buttons: TEMPLATES,
     defaultId: 0,
     cancelId: TEMPLATES.length - 1,
-  });
+  }));
   const name = TEMPLATES[picked.response];
   return name === 'без шаблона' ? null : name;
 }
 
 async function addSource(ownerWindow) {
-  const picked = await dialog.showOpenDialog(ownerWindow, {
+  const picked = await withDialog(() => dialog.showOpenDialog(ownerWindow, {
     title: 'Добавить источник',
     properties: ['openDirectory'],
-  });
+  }));
   if (picked.canceled || picked.filePaths.length === 0) return null;
   const template = await chooseTemplate(ownerWindow);
   const record = await client.addSource(runtime.baseUrl, cookie, picked.filePaths[0], {
@@ -129,7 +149,7 @@ async function scanSource(source) {
 }
 
 async function importSource(source) {
-  const answer = await dialog.showMessageBox(window, {
+  const answer = await withDialog(() => dialog.showMessageBox(window, {
     type: 'warning',
     title: 'Импортировать в проект',
     message: `Импортировать «${source.name}» в новый проект?`,
@@ -140,7 +160,7 @@ async function importSource(source) {
     buttons: ['Импортировать', 'Отмена'],
     defaultId: 0,
     cancelId: 1,
-  });
+  }));
   if (answer.response !== 0) return null;
   const record = await client.importProject(runtime.baseUrl, cookie, source.id);
   await refreshMenu();
@@ -150,7 +170,7 @@ async function importSource(source) {
 
 async function syncCurrentProject() {
   if (!currentProjectId) throw new Error('сначала откройте проект');
-  const answer = await dialog.showMessageBox(window, {
+  const answer = await withDialog(() => dialog.showMessageBox(window, {
     type: 'warning',
     title: 'Синхронизировать проект',
     message: 'Догнать проект по источнику?',
@@ -161,10 +181,10 @@ async function syncCurrentProject() {
     buttons: ['Показать план', 'Отмена'],
     defaultId: 0,
     cancelId: 1,
-  });
+  }));
   if (answer.response !== 0) return;
   const plan = await runCli(cli(), ['project', 'sync', currentProjectId]);
-  const confirm = await dialog.showMessageBox(window, {
+  const confirm = await withDialog(() => dialog.showMessageBox(window, {
     type: 'warning',
     title: 'Применить синхронизацию?',
     message: 'План получен',
@@ -172,7 +192,7 @@ async function syncCurrentProject() {
     buttons: ['Применить', 'Отмена'],
     defaultId: 1,
     cancelId: 1,
-  });
+  }));
   if (confirm.response !== 0) return;
   const applied = await runCli(cli(), ['project', 'sync', currentProjectId, '--apply']);
   dialog.showMessageBox(window, {
@@ -242,6 +262,7 @@ function buildMenu() {
 }
 
 async function refreshMenu() {
+  if (dialogOpen) return;
   try {
     globalThis.__projects = await projects();
   } catch {
@@ -253,6 +274,7 @@ async function refreshMenu() {
     globalThis.__sources = [];
   }
   buildMenu();
+  restoreMenuBar();
 }
 
 function showError(error) {
@@ -273,6 +295,7 @@ app.whenReady().then(async () => {
       width: 1200,
       height: 800,
       title: 'AgoraLar',
+      autoHideMenuBar: false,
       webPreferences: { contextIsolation: true, nodeIntegration: false },
     });
     window.webContents.on('did-fail-load', (_event, code, description) => {
