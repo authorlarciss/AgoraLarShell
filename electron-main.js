@@ -8,10 +8,14 @@ const path = require('node:path');
 
 const { startMiddleware } = require('./lib/middleware');
 const client = require('./lib/client');
+const { runCli } = require('./lib/cli');
 
 let runtime = null;
 let window = null;
 let cookie = null;
+let currentProjectId = null;
+
+const TEMPLATES = ['obsidian-vault', 'video-archive', 'skill-tree', 'без шаблона'];
 
 function middlewareCommand() {
   const bundled = process.env.AGORALAR_BIN;
@@ -52,6 +56,7 @@ async function boot(projectId = null) {
 }
 
 async function openProject(projectId) {
+  currentProjectId = projectId;
   const url = await boot(projectId);
   if (window) await window.loadURL(url);
   await refreshMenu();
@@ -74,6 +79,110 @@ async function addProject(ownerWindow) {
   return record;
 }
 
+async function sources() {
+  const data = await client.listSources(runtime.baseUrl, cookie);
+  return data.sources;
+}
+
+function cli() {
+  return middlewareCommand().command;
+}
+
+async function chooseTemplate(ownerWindow) {
+  const picked = await dialog.showMessageBox(ownerWindow, {
+    type: 'question',
+    title: 'Шаблон осей источника',
+    message: 'Какой шаблон применить к источнику?',
+    buttons: TEMPLATES,
+    defaultId: 0,
+    cancelId: TEMPLATES.length - 1,
+  });
+  const name = TEMPLATES[picked.response];
+  return name === 'без шаблона' ? null : name;
+}
+
+async function addSource(ownerWindow) {
+  const picked = await dialog.showOpenDialog(ownerWindow, {
+    title: 'Добавить источник',
+    properties: ['openDirectory'],
+  });
+  if (picked.canceled || picked.filePaths.length === 0) return null;
+  const template = await chooseTemplate(ownerWindow);
+  const record = await client.addSource(runtime.baseUrl, cookie, picked.filePaths[0], {
+    template,
+  });
+  await refreshMenu();
+  return record;
+}
+
+async function scanSource(source) {
+  if (!source.template) {
+    throw new Error('у источника нет шаблона: добавьте его заново с шаблоном');
+  }
+  const { stdout, stderr } = await runCli(cli(), ['source', 'scan', source.id]);
+  dialog.showMessageBox(window, {
+    type: 'info',
+    title: 'Скан источника',
+    message: 'Источник проиндексирован',
+    detail: (stdout || stderr).trim() || 'без вывода',
+  });
+}
+
+async function importSource(source) {
+  const answer = await dialog.showMessageBox(window, {
+    type: 'warning',
+    title: 'Импортировать в проект',
+    message: `Импортировать «${source.name}» в новый проект?`,
+    detail:
+      'После импорта папка-источник становится легаси: автоматической ' +
+      'синхронизации не будет, данные проекта — единственная истина. ' +
+      'В папке источника ничего не меняется.',
+    buttons: ['Импортировать', 'Отмена'],
+    defaultId: 0,
+    cancelId: 1,
+  });
+  if (answer.response !== 0) return null;
+  const record = await client.importProject(runtime.baseUrl, cookie, source.id);
+  await refreshMenu();
+  await openProject(record.id);
+  return record;
+}
+
+async function syncCurrentProject() {
+  if (!currentProjectId) throw new Error('сначала откройте проект');
+  const answer = await dialog.showMessageBox(window, {
+    type: 'warning',
+    title: 'Синхронизировать проект',
+    message: 'Догнать проект по источнику?',
+    detail:
+      'Будут перезаписаны данные модели данными источника. Правки, ' +
+      'сделанные после импорта, могут быть потеряны. Сначала покажем план ' +
+      '(dry run), запись — отдельным подтверждением.',
+    buttons: ['Показать план', 'Отмена'],
+    defaultId: 0,
+    cancelId: 1,
+  });
+  if (answer.response !== 0) return;
+  const plan = await runCli(cli(), ['project', 'sync', currentProjectId]);
+  const confirm = await dialog.showMessageBox(window, {
+    type: 'warning',
+    title: 'Применить синхронизацию?',
+    message: 'План получен',
+    detail: (plan.stdout || '').trim().slice(-1500) || 'план пуст',
+    buttons: ['Применить', 'Отмена'],
+    defaultId: 1,
+    cancelId: 1,
+  });
+  if (confirm.response !== 0) return;
+  const applied = await runCli(cli(), ['project', 'sync', currentProjectId, '--apply']);
+  dialog.showMessageBox(window, {
+    type: 'info',
+    title: 'Синхронизация',
+    message: 'Готово',
+    detail: (applied.stdout || '').trim() || 'без вывода',
+  });
+}
+
 function buildMenu() {
   const template = [
     {
@@ -82,6 +191,10 @@ function buildMenu() {
         {
           label: 'Добавить папку…',
           click: () => addProject(window).catch(showError),
+        },
+        {
+          label: 'Синхронизировать с источником (опасно)…',
+          click: () => syncCurrentProject().catch(showError),
         },
         { type: 'separator' },
         ...(globalThis.__projects || []).map((item) => ({
@@ -98,6 +211,30 @@ function buildMenu() {
         { role: 'quit', label: 'Выход' },
       ],
     },
+    {
+      label: 'Источники',
+      submenu: [
+        {
+          label: 'Добавить источник…',
+          click: () => addSource(window).catch(showError),
+        },
+        { type: 'separator' },
+        ...(globalThis.__sources || []).map((item) => ({
+          label: `${item.name} — ${item.path}`,
+          submenu: [
+            {
+              label: 'Сканировать',
+              click: () => scanSource(item).catch(showError),
+            },
+            {
+              label: 'Импортировать в проект…',
+              enabled: Boolean(item.template),
+              click: () => importSource(item).catch(showError),
+            },
+          ],
+        })),
+      ],
+    },
     { role: 'viewMenu', label: 'Вид' },
     { role: 'help', label: 'Помощь' },
   ];
@@ -109,6 +246,11 @@ async function refreshMenu() {
     globalThis.__projects = await projects();
   } catch {
     globalThis.__projects = [];
+  }
+  try {
+    globalThis.__sources = await sources();
+  } catch {
+    globalThis.__sources = [];
   }
   buildMenu();
 }
