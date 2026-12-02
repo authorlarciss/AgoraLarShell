@@ -104,10 +104,19 @@ case "$help_text" in
   *"usage: agoralar"*) ;;
   *) echo "appimage: внутренний agoralar не отвечает" >&2; exit 1 ;;
 esac
-electron_ver="$("$root/usr/lib/agoralar-shell/electron/electron" --version 2>/dev/null || true)"
-case "$electron_ver" in
-  v*) ;;
-  *) echo "appimage: electron не отвечает (получено: ${electron_ver:-пусто})" >&2; exit 1 ;;
+electron_dir="$root/usr/lib/agoralar-shell/electron"
+[ -x "$electron_dir/electron" ] || {
+  echo "appimage: в AppDir нет electron" >&2
+  exit 1
+}
+# `electron --version` грузит GTK и падает на голом раннере без библиотек,
+# поэтому обязательная проверка — бинарь и файл версии из пакета; запуск
+# проверяем, если он вообще возможен в этом окружении (GUI проверяет человек).
+pinned="$(cat "$electron_dir/version" 2>/dev/null || true)"
+case "$pinned" in
+  [0-9]*) ;;
+  *) echo "appimage: нет electron/version в AppDir" >&2; exit 1 ;;
 esac
+running="$("$electron_dir/electron" --version 2>/dev/null || true)"
 size="$(stat -c %s "$image")"
-echo "готово: $OUT/$NAME ($size Б; electron $electron_ver; проверено: agoralar --help)"
+echo "готово: $OUT/$NAME ($size Б; electron $pinned${running:+, запуск $running}; проверено: agoralar --help)"
