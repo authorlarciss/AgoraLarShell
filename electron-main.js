@@ -30,9 +30,13 @@ async function withDialog(action) {
 
 function restoreMenuBar() {
   if (!window) return;
-  // Меню должно оставаться видимым и после диалога, и после смены проекта.
+  // На Wayland/Plasma после нативного диалога строка меню пропадает, хотя
+  // setMenuBarVisibility(true) формально отрабатывает. Помогает повторная
+  // установка того же меню — она заставляет окно перерисовать меню-бар.
   window.setAutoHideMenuBar(false);
   window.setMenuBarVisibility(true);
+  const current = Menu.getApplicationMenu();
+  if (current) window.setMenu(current);
 }
 
 const TEMPLATES = ['obsidian-vault', 'video-archive', 'skill-tree', 'без шаблона'];
@@ -298,6 +302,10 @@ app.whenReady().then(async () => {
       autoHideMenuBar: false,
       webPreferences: { contextIsolation: true, nodeIntegration: false },
     });
+    // Фокус/разворачивание возвращают меню-бар после диалога: то же, что
+    // человек делает вручную «свернуть-развернуть».
+    window.on('focus', restoreMenuBar);
+    window.on('restore', restoreMenuBar);
     window.webContents.on('did-fail-load', (_event, code, description) => {
       showError(new Error(`UI не загрузился: ${description} (${code})`));
     });
