@@ -3,8 +3,30 @@
 // Electron-оболочка AgoraLar: окно, диалоги папок и запуск middleware.
 // Бизнес-логики здесь нет: проект добавляется в реестр через HTTP API.
 
-const { app, BrowserWindow, dialog, ipcMain, Menu, session } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, screen, session } = require('electron');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
+
+// Диагностика меню: без лога на Wayland невозможно понять, что именно
+// происходит — «невидимо» и «скрыто» выглядят одинаково.
+function log(line) {
+  try {
+    const base = process.env.XDG_CACHE_HOME
+      ? path.join(process.env.XDG_CACHE_HOME, 'agoralar')
+      : path.join(os.homedir(), '.cache', 'agoralar');
+    fs.mkdirSync(base, { recursive: true });
+    fs.appendFileSync(path.join(base, 'shell.log'), `${new Date().toISOString()} ${line}\n`);
+  } catch {
+    /* лог не критичен для работы */
+  }
+}
+
+// Wayland/Plasma: при необходимости можно принудительно уйти в XWayland —
+// там меню-бар рисуется предсказуемо. По умолчанию платформа не меняется.
+if (process.env.AGORALAR_OZONE) {
+  app.commandLine.appendSwitch('ozone-platform', process.env.AGORALAR_OZONE);
+}
 
 const { startMiddleware } = require('./lib/middleware');
 const client = require('./lib/client');
@@ -24,19 +46,38 @@ async function withDialog(action) {
     return await action();
   } finally {
     dialogOpen = false;
-    restoreMenuBar();
+    restoreMenuBar('dialog');
   }
 }
 
-function restoreMenuBar() {
-  if (!window) return;
-  // На Wayland/Plasma после нативного диалога строка меню пропадает, хотя
-  // setMenuBarVisibility(true) формально отрабатывает. Помогает повторная
-  // установка того же меню — она заставляет окно перерисовать меню-бар.
+let nudging = false;
+
+function nudgeLayout() {
+  // Сдвиг размера на 1px заставляет Chromium пересчитать раскладку окна:
+  // меню-бар, «потерянный» после диалога, перерисовывается. На Wayland это
+  // ровно то, что человек делает руками «свернуть-развернуть».
+  if (nudging || !window || window.isDestroyed()) return;
+  nudging = true;
+  const [width, height] = window.getSize();
+  window.setSize(width, Math.max(240, height - 1));
+  setImmediate(() => {
+    if (window && !window.isDestroyed()) window.setSize(width, height);
+    nudging = false;
+  });
+}
+
+function restoreMenuBar(reason = '') {
+  if (!window || window.isDestroyed()) return;
+  const before = window.isMenuBarVisible();
   window.setAutoHideMenuBar(false);
   window.setMenuBarVisibility(true);
   const current = Menu.getApplicationMenu();
   if (current) window.setMenu(current);
+  if (!before) nudgeLayout();
+  log(
+    `menu restore (${reason}): before=${before} now=${window.isMenuBarVisible()} ` +
+      `focus=${window.isFocused()} platform=${process.platform}`,
+  );
 }
 
 const TEMPLATES = ['obsidian-vault', 'video-archive', 'skill-tree', 'без шаблона'];
@@ -278,7 +319,7 @@ async function refreshMenu() {
     globalThis.__sources = [];
   }
   buildMenu();
-  restoreMenuBar();
+  restoreMenuBar('refresh');
 }
 
 function showError(error) {
@@ -286,6 +327,11 @@ function showError(error) {
 }
 
 app.whenReady().then(async () => {
+  log(
+    `start: session=${process.env.XDG_SESSION_TYPE || '?'} ` +
+      `wayland=${process.env.WAYLAND_DISPLAY || '-'} ozone=${process.env.AGORALAR_OZONE || 'default'} ` +
+      `display=${JSON.stringify(screen.getAllDisplays().map((d) => d.size))}`,
+  );
   ipcMain.handle('agoralar:projects', () => projects());
   ipcMain.handle('agoralar:add-project', () => addProject(window));
   try {
@@ -304,8 +350,8 @@ app.whenReady().then(async () => {
     });
     // Фокус/разворачивание возвращают меню-бар после диалога: то же, что
     // человек делает вручную «свернуть-развернуть».
-    window.on('focus', restoreMenuBar);
-    window.on('restore', restoreMenuBar);
+    window.on('focus', () => restoreMenuBar('focus'));
+    window.on('restore', () => restoreMenuBar('restore'));
     window.webContents.on('did-fail-load', (_event, code, description) => {
       showError(new Error(`UI не загрузился: ${description} (${code})`));
     });
